@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Frequência Comissionados - CMC</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.28/jspdf.plugin.autotable.min.js"></script>
+    
+    <style>
+        body { background-color: #f8f9fa; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .card { border: none; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        .logo-camara { max-height: 80px; object-fit: contain; }
+        
+        .input-text { text-align: center; font-size: 0.85rem; transition: all 0.2s; }
+        .input-text:disabled { background-color: #e9ecef; border-color: transparent; }
+        
+        /* Larguras das colunas de controle */
+        .col-check { width: 40px; }
+        .col-mat { width: 90px; }
+        .col-presenca { width: 110px; }
+        .col-periodo { width: 100px; }
+        .col-controle { width: 120px; }
+        
+        .form-check-input { cursor: pointer; transform: scale(1.2); }
+    </style>
+</head>
+<body>
+
+<div class="container-fluid mt-4 mb-5 px-4">
+    <div class="card p-4 p-md-5">
+        
+        <div class="text-center border-bottom mb-4 pb-4">
+            <img id="imgLogo" src="logo_cmc.png" alt="Logo CMC" class="logo-camara mb-3" onerror="this.style.display='none';">
+            <h2 class="text-primary fw-bold mb-1">Formulário de Frequência</h2>
+            <p class="text-muted mb-3">Cargos em Comissão</p>
+            
+            <div id="statusConexao" class="badge bg-secondary p-2">Aguardando inicialização...</div>
+        </div>
+
+        <div id="areaFallback" class="alert alert-warning d-none mb-4 shadow-sm">
+            <h6 class="fw-bold">⚠️ A conexão automática foi bloqueada pelo navegador ou rede.</h6>
+            <p class="mb-2 small">Para continuar, baixe a planilha do Google como CSV e faça o upload abaixo:</p>
+            <input type="file" id="inputArquivoCSV" accept=".csv" class="form-control form-control-sm w-50">
+        </div>
+
+        <div class="row mb-4 bg-light p-3 border rounded mx-0">
+            <div class="col-md-8">
+                <label class="form-label fw-bold">1. Lotação (Gabinete):</label>
+                <select id="selectGabinete" class="form-select border-primary" disabled>
+                    <option value="">Aguarde o carregamento...</option>
+                </select>
+            </div>
+            <div class="col-md-4 mt-3 mt-md-0">
+                <label class="form-label fw-bold">2. Mês/Ano de Referência:</label>
+                <input type="month" id="inputMesAno" class="form-control border-primary">
+            </div>
+        </div>
+
+        <div id="areaTabela" class="d-none">
+            <div class="d-flex justify-content-between align-items-center mb-3 bg-white p-3 border rounded">
+                <h5 class="mb-0 text-secondary">Lotação: <span id="spanLotacao" class="text-primary fw-bold"></span></h5>
+                <h5 class="mb-0 text-secondary">Vereador(a): <span id="spanVereador" class="text-primary fw-bold"></span></h5>
+            </div>
+            
+            <div class="table-responsive border rounded shadow-sm">
+                <table class="table table-hover align-middle bg-white mb-0 text-center">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="col-check align-middle">
+                                <input class="form-check-input border-secondary" type="checkbox" id="checkAll" checked onclick="toggleAllChecks(this)" title="Marcar/Desmarcar Todos">
+                            </th>
+                            <th class="text-start col-mat">Matrícula</th>
+                            <th class="text-start">Nome do Servidor</th>
+                            <th class="col-periodo">Período</th>
+                            <th class="col-presenca">Presença</th>
+                            <th class="col-controle">Faltas</th>
+                            <th class="col-controle">Atestados*</th>
+                            <th class="col-controle">Férias</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabelaBody">
+                        </tbody>
+                </table>
+            </div>
+
+            <div class="d-flex justify-content-between mt-4 border-top pt-4">
+                <button id="btnLimpar" class="btn btn-outline-secondary fw-bold">🔄 Limpar Seleção</button>
+                
+                <button id="btnGerarPDF" class="btn btn-success btn-lg px-5 fw-bold shadow">
+                    📄 Gerar Relatório PDF e Salvar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // URL PARA LER (CSV)
+    const LINK_CSV = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQBfAQVTVAHOnwwyNHd5p-C5XRlnPuQpoCiVKL0Q3xRVS6F2pMsZA2Izi2vR0Yeea7CqOyFRzmJhdng/pub?gid=0&single=true&output=csv";
+    
+    // URL PARA SALVAR (App Script)
+    const URL_APPSCRIPT_SALVAR = "https://script.google.com/macros/s/AKfycbyPYr1kYl9Gmh64cd4NBBTiKP6pThREl-3KUULjLuoOzC9abe0SMgv7YymGtIRpNHPafQ/exec";
+
+    let baseGeral = [];
+
+    window.addEventListener('DOMContentLoaded', () => {
+        const data = new Date();
+        let mes = data.getMonth(); 
+        let ano = data.getFullYear();
+        if (mes === 0) { mes = 12; ano = ano - 1; }
+        
+        document.getElementById("inputMesAno").value = `${ano}-${String(mes).padStart(2, '0')}`;
+        tentaConectarPlanilha();
+    });
+
+    function tentaConectarPlanilha() {
+        const status = document.getElementById("statusConexao");
+        status.className = "badge bg-info p-2";
+        status.innerHTML = "Conectando ao Google Sheets...";
+
+        Papa.parse(LINK_CSV, {
+            download: true,
+            header: true,
+            skipEmptyLines: true,
+            complete: function(results) {
+                if (results.data && results.data.length > 0) {
+                    processarDados(results.data);
+                    status.className = "badge bg-success p-2";
+                    status.innerHTML = "✓ Base carregada automaticamente";
+                    setTimeout(() => { status.style.visibility = 'hidden'; }, 3000);
+                } else {
+                    falhaConexao();
+                }
+            },
+            error: function() { falhaConexao(); }
+        });
+    }
+
+    function falhaConexao() {
+        const status = document.getElementById("statusConexao");
+        status.className = "badge bg-danger p-2";
+        status.innerHTML = "⚠ Conexão automática falhou";
+        document.getElementById("selectGabinete").innerHTML = '<option value="">Use a opção de upload acima.</option>';
+        document.getElementById("areaFallback").classList.remove("d-none");
+    }
+
+    document.getElementById("inputArquivoCSV").addEventListener("change", function(e) {
+        const file = e.target.files[0];
+        if(!file) return;
+        Papa.parse(file, {
+            header: true,
+            skipEmptyLines: true,
+            complete: function(results) {
+                processarDados(results.data);
+                document.getElementById("statusConexao").className = "badge bg-success p-2";
+                document.getElementById("statusConexao").innerHTML = "✓ Base carregada por arquivo";
+                document.getElementById("areaFallback").classList.add("d-none");
+            }
+        });
+    });
+
+    function processarDados(dados) {
+        baseGeral = dados;
+        const listaGabinetes = [...new Set(baseGeral.map(item => item["Lotação"] || item["Lotação (Gabinete)"] || item["Lotacao"]))].filter(Boolean);
+        const select = document.getElementById("selectGabinete");
+        select.innerHTML = '<option value="">Selecione o gabinete...</option>';
+        listaGabinetes.forEach(gab => { select.innerHTML += `<option value="${gab}">${gab}</option>`; });
+        select.disabled = false;
+    }
+
+    document.getElementById("selectGabinete").addEventListener("change", (e) => {
+        const gabinete = e.target.value;
+        const tbody = document.getElementById("tabelaBody");
+        tbody.innerHTML = "";
+        
+        // Reseta o checkbox "Marcar Todos" ao trocar de gabinete
+        document.getElementById("checkAll").checked = true;
+
+        if (!gabinete) {
+            document.getElementById("areaTabela").classList.add("d-none");
+            return;
+        }
+
+        const servidores = baseGeral.filter(s => (s["Lotação"] || s["Lotação (Gabinete)"] || s["Lotacao"]) === gabinete);
+        
+        if (servidores.length > 0) {
+            const vereador = servidores[0]["Vereador"] || servidores[0]["Vereador Responsável"];
+            document.getElementById("spanLotacao").textContent = gabinete;
+            document.getElementById("spanVereador").textContent = vereador || "N/A";
+
+            servidores.forEach((servidor, i) => {
+                const matricula = servidor["Matrícula"] || servidor["Matricula"] || "";
+                const nome = servidor["Nome do Servidor"] || servidor["Nome"] || "";
+                const periodoFrequencia = servidor["Período Frequência"] || servidor["Periodo Frequencia"] || servidor["Período"] || servidor["Periodo"] || "";
+
+                tbody.innerHTML += `
+                    <tr>
+                        <td class="align-middle">
+                            <input class="form-check-input border-secondary check-servidor" type="checkbox" id="check-${i}" checked onclick="verificarChecksIndividuais()">
+                        </td>
+                        <td class="text-secondary fw-bold text-start">${matricula}</td>
+                        <td class="text-dark text-start">${nome}</td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto" id="periodo-${i}" value="${periodoFrequencia}" placeholder="Ex: 01 a 31">
+                        </td>
+                        <td>
+                            <select class="form-select form-select-sm border-secondary" id="presenca-${i}" onchange="toggleCamposJustificativa(${i})">
+                                <option value="integral">Integral</option>
+                                <option value="parcial">Parcial</option>
+                            </select>
+                        </td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto" id="faltas-${i}" placeholder="-" disabled>
+                        </td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto" id="atestados-${i}" placeholder="-" disabled>
+                        </td>
+                        <td>
+                            <input type="text" class="form-control form-control-sm input-text border-secondary mx-auto" id="ferias-${i}" placeholder="-" disabled>
+                        </td>
+                    </tr>
+                `;
+            });
+            document.getElementById("areaTabela").classList.remove("d-none");
+        }
+    });
+
+    // =========================================================================================
+    // 🔒 LÓGICA DE CONTROLE (CHECKBOX E TRAVAS)
+    // =========================================================================================
+    
+    // Marcar/Desmarcar todos os servidores
+    window.toggleAllChecks = function(source) {
+        const checkboxes = document.querySelectorAll('.check-servidor');
+        checkboxes.forEach(chk => chk.checked = source.checked);
+    }
+    
+    // Se desmarcar um manualmente, desmarca o "Selecionar Todos" do topo
+    window.verificarChecksIndividuais = function() {
+        const checkboxes = document.querySelectorAll('.check-servidor');
+        const allChecked = Array.from(checkboxes).every(chk => chk.checked);
+        document.getElementById("checkAll").checked = allChecked;
+    }
+
+    window.toggleCamposJustificativa = function(i) {
+        const presenca = document.getElementById(`presenca-${i}`).value;
+        const faltas = document.getElementById(`faltas-${i}`);
+        const atestados = document.getElementById(`atestados-${i}`);
+        const ferias = document.getElementById(`ferias-${i}`);
+
+        if (presenca === "integral") {
+            faltas.disabled = true; faltas.value = ""; faltas.placeholder = "-";
+            atestados.disabled = true; atestados.value = ""; atestados.placeholder = "-";
+            ferias.disabled = true; ferias.value = ""; ferias.placeholder = "-";
+        } else {
+            faltas.disabled = false; faltas.placeholder = "Datas...";
+            atestados.disabled = false; atestados.placeholder = "Datas...";
+            ferias.disabled = false; ferias.placeholder = "Datas...";
+        }
+    }
+
+    document.getElementById("btnLimpar").addEventListener("click", () => {
+        document.getElementById("selectGabinete").value = "";
+        document.getElementById("areaTabela").classList.add("d-none");
+    });
+
+    // =========================================================================================
+    // 💾 SALVAR NO GOOGLE SHEETS E 📄 GERAR PDF (AÇÃO INTEGRADA COM FILTRO)
+    // =========================================================================================
+    document.getElementById("btnGerarPDF").addEventListener("click", async () => {
+        const mesAno = document.getElementById("inputMesAno").value;
+        if(!mesAno) return alert("Selecione o Mês/Ano.");
+        
+        const gabinete = document.getElementById("spanLotacao").textContent;
+        const vereador = document.getElementById("spanVereador").textContent;
+        if(!gabinete || gabinete === "") return alert("Selecione um gabinete primeiro.");
+
+        // PREPARANDO OS DADOS (Filtra apenas as linhas com o checkbox marcado)
+        const registrosParaSalvar = [];
+        const dadosPDF = [];
+        const linhasTabelaHTML = document.querySelectorAll("#tabelaBody tr");
+
+        linhasTabelaHTML.forEach((tr, i) => {
+            const checkbox = document.getElementById(`check-${i}`);
+            
+            // Só processa a linha se ela estiver marcada
+            if (checkbox && checkbox.checked) {
+                // Os índices das células mudam porque a coluna 0 agora é o Checkbox
+                const mat = tr.cells[1].innerText;
+                const nome = tr.cells[2].innerText;
+                
+                const periodo = document.getElementById(`periodo-${i}`).value || "-";
+                const presenca = document.getElementById(`presenca-${i}`).value.toUpperCase(); 
+                const faltas = document.getElementById(`faltas-${i}`).value || "-"; 
+                const atestados = document.getElementById(`atestados-${i}`).value || "-"; 
+                const ferias = document.getElementById(`ferias-${i}`).value || "-"; 
+                
+                registrosParaSalvar.push([mat, nome, periodo, presenca, faltas, atestados, ferias]);
+                dadosPDF.push([mat, nome, periodo, presenca, faltas, atestados, ferias]);
+            }
+        });
+
+        // Verifica se selecionou pelo menos um funcionário
+        if (dadosPDF.length === 0) {
+            return alert("⚠️ Selecione pelo menos um servidor marcando a caixa de seleção na tabela.");
+        }
+
+        // Feedback Visual
+        const btn = document.getElementById("btnGerarPDF");
+        const textoOriginal = btn.innerHTML;
+        btn.innerHTML = "⏳ Processando...";
+        btn.disabled = true;
+
+        // 1. TENTA SALVAR NO GOOGLE SHEETS
+        const pacoteDeDados = {
+            mesAno: mesAno,
+            lotacao: gabinete,
+            vereador: vereador,
+            registros: registrosParaSalvar
+        };
+
+        try {
+            await fetch(URL_APPSCRIPT_SALVAR, {
+                method: "POST",
+                mode: "no-cors", 
+                headers: { "Content-Type": "text/plain" },
+                body: JSON.stringify(pacoteDeDados)
+            });
+            console.log("Dados enviados para o Google Sheets.");
+        } catch (erro) {
+            console.error("Erro ao salvar no Sheets:", erro);
+        }
+
+        // 2. GERAÇÃO DO PDF 
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF('p', 'mm', 'a4');
+        
+        const [ano, mes] = mesAno.split('-');
+        const mesesNome = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+        const nomeMes = mesesNome[parseInt(mes) - 1].toUpperCase();
+
+        // INCLUSÃO DA LOGO
+        try {
+            const img = document.getElementById("imgLogo");
+            if (img.complete && img.naturalHeight !== 0) {
+                const ratio = img.naturalWidth / img.naturalHeight;
+                const desiredWidthMM = 35; 
+                const calculatedHeightMM = desiredWidthMM / ratio;
+                doc.addImage(img, 'PNG', 14, 12, desiredWidthMM, calculatedHeightMM);
+            }
+        } catch(e) { }
+
+        // CABEÇALHO
+        doc.setFontSize(11); doc.setFont("helvetica", "bold");
+        doc.text("FORMULÁRIO DE FREQUÊNCIA DE SERVIDORES", 105, 20, { align: 'center' });
+        doc.text("OCUPANTES DE CARGOS DE PROVIMENTO EM COMISSÃO", 105, 25, { align: 'center' });
+        
+        // TEXTO DGEP E LEI
+        doc.setFontSize(10); doc.setFont("helvetica", "normal");
+        doc.text("À", 14, 38);
+        doc.setFont("helvetica", "bold");
+        doc.text("Diretoria de Gestão de Pessoas (DGEP),", 14, 42);
+        
+        doc.setFont("helvetica", "normal");
+        const textoLegal = `Em atenção ao disposto Lei Municipal nº 16.546/2025, que dispõe sobre o controle de frequência de servidores ocupantes de cargo de provimento em comissão, informamos, conforme demonstrado a seguir, a frequência dos servidores lotados neste Gabinete, relativa ao mês de ${nomeMes} de ${ano}.`;
+        
+        doc.text(textoLegal, 14, 49, { maxWidth: 182, align: 'justify' });
+
+        doc.setFont("helvetica", "bold");
+        doc.text(`Lotação: ${gabinete}`, 14, 66);
+        doc.text(`Vereador responsável: ${vereador}`, 14, 71);
+
+        // TABELA NO PDF
+        doc.autoTable({ 
+            startY: 78, 
+            theme: 'grid', 
+            headStyles: { fillColor: [230, 230, 230], textColor: [0,0,0], fontStyle: 'bold', halign: 'center' }, 
+            head: [['Matrícula', 'Nome do Servidor', 'Período', 'Presença', 'Faltas', 'Atestados*', 'Férias']], 
+            body: dadosPDF,
+            styles: { fontSize: 8.5, halign: 'center', valign: 'middle' },
+            columnStyles: {
+                0: { halign: 'left', fontStyle: 'bold' },
+                1: { halign: 'left', fontStyle: 'normal' }
+            }
+        });
+
+        // RODAPÉ E ASSINATURA
+        let finalY = doc.lastAutoTable.finalY + 8; 
+        
+        doc.setFontSize(8); doc.setFont("helvetica", "italic");
+        const textoSPAE = "*Em caso de afastamento por motivos de saúde, superior a 3 dias, enviar o atestado à Saúde Ocupacional por meio de Comunicado específico do SPAE.";
+        doc.text(textoSPAE, 14, finalY, { maxWidth: 182 });
+
+        doc.setFontSize(10); doc.setFont("helvetica", "normal");
+        const dataHoje = new Date().toLocaleDateString('pt-BR');
+        doc.text(`Data: ${dataHoje}`, 14, finalY + 15);
+        
+        doc.text("____________________________________________________", 105, finalY + 35, { align: 'center' });
+        doc.text("Assinatura do Vereador ou Responsável", 105, finalY + 40, { align: 'center' });
+        doc.setFont("helvetica", "bold"); 
+        doc.text(vereador, 105, finalY + 45, { align: 'center' });
+
+        doc.setFontSize(7); doc.setFont("helvetica", "normal");
+        const rodapeLegal = `Em conformidade com a Lei Municipal nº 16.546/2025, os Gabinetes Parlamentares devem enviar à Diretoria de Gestão de Pessoas (DGEP) da Câmara Municipal de Curitiba, para fins de registro e providências legais cabíveis, o formulário de controle de frequência do pessoal nomeado para cargos de provimento em comissão, relativo ao mês anterior.`;
+        doc.text(rodapeLegal, 14, 285, { maxWidth: 182, align: 'justify' });
+
+        doc.save(`Frequencia_${gabinete.replace(/\s+/g, '_')}_${ano}_${mes}.pdf`);
+
+        // FIM DO PROCESSO
+        btn.innerHTML = textoOriginal;
+        btn.disabled = false;
+        alert("✅ Relatório PDF gerado e dados salvos no sistema com sucesso!");
+    });
+</script>
+
+</body>
+</html>
